@@ -1,109 +1,327 @@
 (function () {
   "use strict";
-  const radar = window.RADAR;
-  if (!radar) return;
-  const root = document.getElementById("board");
-  const rows = radar.rows.slice();
-  const total = rows.reduce((sum, row) => sum + row.implied_value_usd, 0);
-  const top = rows.slice().sort((a, b) => b.implied_value_usd - a.implied_value_usd).slice(0, 5);
-  const topFive = top.reduce((sum, row) => sum + row.implied_value_usd, 0);
-  let selected = rows.find(row => row.rank === 1) || rows[0];
-  let sortKey = "implied_value_usd";
-  let direction = -1;
-  let cohort = "all";
-  const columns = [["rank", "#"], ["name", "Protocol"], ["category", "Category"], ["chains", "Chains"], ["tvl_usd", "TVL"], ["change_7d", "7D"], ["implied_fdv_usd", "FDV proxy"], ["implied_value_usd", "Scenario pool"], ["peer_support", "Peers"]];
-  const esc = value => String(value ?? "—").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[c]));
-  const shortFormat = new Intl.NumberFormat('en-US', {style:'currency', currency:'USD', notation:'compact', maximumSignificantDigits:3});
-  const compact = value => shortFormat.format(value);
-  const watch = rows.filter(row => !row.early_candidate).length;
-  const scenario = top[0].scenario;
-  const assumptions = `${scenario.allocation_pct}% × ${scenario.launch_weight * 100}%`;
-  const full = value => value == null ? "—" : new Intl.NumberFormat("en-US", {style:"currency",currency:"USD",maximumFractionDigits:0}).format(value);
-  const pct = value => `${value >= 0 ? "+" : ""}${Number(value).toFixed(1)}%`;
-  const badge = row => row.early_candidate ? '<span class="badge early">EARLY</span>' : '<span class="badge watch">WATCHLIST</span>';
-  const opts = values => values.map(value => `<option value="${esc(value)}">${esc(value)}</option>`).join("");
-  root.innerHTML = `<div class="wrap">
-    <header class="hero">
-      <div class="scope" aria-hidden="true"></div><div><h1>Token <em>Radar</em></h1><p class="lede">These protocols record no token in the sealed snapshot. Select a protocol to inspect its valuation and farm plan.</p></div>
-      <div class="hero-mark">Sealed snapshot <strong>${esc(radar.as_of)}</strong></div></header>
-    <section class="stats">
-      <div class="stat"><span>RANKED PROTOCOLS</span><strong>${rows.length}</strong><small>Across the board</small></div>
-      <div class="stat"><span>COHORTS</span><strong><b>${watch}</b> <i>/</i> ${rows.length - watch}</strong><small>Watchlist <i>·</i> Early candidates</small></div>
-      <div class="stat"><span>USABLE PEERS</span><strong>${radar.model.fit.usable_peers}</strong><small>Fitted cap comparables</small></div>
-      <div class="stat"><span>SCENARIO POOL</span><strong>${compact(total)}</strong><small>Sum across ranked rows</small></div>
-      <div class="stat"><span>TOP FIVE SHARE</span><strong>${(topFive / total * 100).toFixed(1)}%</strong><small>Of total scenario pool</small></div>
-    </section>
-    <section class="concentration panel">
-      <div class="section-head"><div><span class="kicker">01 / CONCENTRATION</span><h2>Where scenario value gathers</h2></div><span class="hint">TOP 5 · SELECT TO INSPECT</span></div>
-      <div class="leaders">${top.map(row=>`<button class="leader" data-pick="${esc(row.slug)}"><span class="leader-title"><b>${esc(row.name)}</b><strong>${compact(row.implied_value_usd)}</strong></span><span class="track"><i style="width:${(row.implied_value_usd/top[0].implied_value_usd*100).toFixed(1)}%"></i></span></button>`).join("")}</div></section>
-    <section class="model panel">
-      <div class="model-top"><span class="kicker">02 / MODEL NOTES</span><strong>FDV = TVL × B × S × G × A × H <span>→</span> Pool = FDV × ${assumptions}</strong></div>
-      <div class="chips"><span><b>B</b> Category base</span><span><b>S</b> Size fit</span><span><b>G</b> Neutral <i>1×</i></span><span><b>A</b> Neutral <i>1×</i></span><span><b>H</b> Chain breadth</span></div><p>Category bases shrink toward global ${Number(radar.model.global).toFixed(6)}×. Fitted cap-to-TVL; 1× cap-to-FDV conversion. The pool implies no forecast or eligibility claim.</p></section>
-    <section class="board">
-      <div class="section-head board-heading"><div><span class="kicker">03 / RADAR BOARD</span><h2>Protocol scan</h2></div>
-      <div class="cohorts" role="group" aria-label="Protocol cohort"><button class="active" data-cohort="all">All <b>${rows.length}</b></button><button data-cohort="watchlist">Watchlist <b>${watch}</b></button><button data-cohort="early">Early <b>${rows.length - watch}</b></button></div></div>
-    <div class="filters"><input id="q" placeholder="Search protocol or chain" aria-label="Search protocol or chain">
-      <select id="cat"><option value="">All categories</option>${opts([...new Set(rows.map(r=>r.category||"Uncategorized"))].sort())}</select>
-      <select id="chain"><option value="">All chains</option>${opts([...new Set(rows.flatMap(r=>r.chains))].sort())}</select>
-      <select id="tvl"><option value="0">Any TVL</option><option value="5000000">$5M+ TVL</option><option value="50000000">$50M+ TVL</option><option value="100000000">$100M+ TVL</option><option value="1000000000">$1B+ TVL</option></select><span id="count"></span></div>
-    <div class="tablebox"><table><thead><tr>${columns.map(([key,label])=>`<th data-sort="${key}">${label}</th>`).join("")}</tr></thead><tbody id="body"></tbody></table></div></section>
-    <section id="detail" class="detail panel"></section><footer>Historical cap comparables do not establish future FDV, launch, allocations, or wallet eligibility. Some protocols record no token in this snapshot; that is not a claim that a token does not exist or will launch.</footer></div>`;
-  function draw() {
-    root.querySelectorAll('th').forEach(heading => {
-      const active = heading.dataset.sort === sortKey;
-      heading.classList.toggle('sorted', active);
-      heading.classList.toggle('asc', active && direction === 1);
-      heading.setAttribute('aria-sort', active ? direction === 1 ? 'ascending' : 'descending' : 'none');
+
+  const data = window.RADAR;
+  const rows = data.rows;
+  const board = document.getElementById("board");
+  const state = { cohort: "all", category: "", chain: "", tvl: 0, query: "", sort: "scenario", direction: -1, selected: null };
+  const categories = [...new Set(rows.map((row) => row.category))].sort();
+  const chains = [...new Set(rows.flatMap((row) => row.chains))].sort();
+  const totalPool = rows.reduce((sum, row) => sum + row.implied_value_usd, 0);
+  const watchlist = rows.filter((row) => row.early_label === null).length;
+  const early = rows.length - watchlist;
+  const topFive = [...rows].sort((a, b) => b.implied_value_usd - a.implied_value_usd).slice(0, 5);
+  const topFivePool = topFive.reduce((sum, row) => sum + row.implied_value_usd, 0);
+
+  function escapeHtml(value) {
+    return String(value).replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]);
+  }
+
+  function money(value, digits) {
+    if (value >= 1e9) return "$" + (value / 1e9).toFixed(digits === undefined ? 2 : digits) + "B";
+    if (value >= 1e7) return "$" + (value / 1e6).toFixed(digits === undefined ? 1 : digits) + "M";
+    if (value >= 1e6) return "$" + (value / 1e6).toFixed(digits === undefined ? 2 : digits) + "M";
+    if (value >= 1e5) return "$" + (value / 1e3).toFixed(0) + "K";
+    if (value >= 1e3) return "$" + (value / 1e3).toFixed(1) + "K";
+    return "$" + Math.round(value).toLocaleString("en-US");
+  }
+
+  function fullMoney(value) {
+    return "$" + Math.round(value).toLocaleString("en-US");
+  }
+
+  function factor(row, key) {
+    return Number(row.factors[key]);
+  }
+
+  function badge(row) {
+    return row.early_label === null ? "WATCHLIST" : "EARLY";
+  }
+
+  function poolShare(row) {
+    return totalPool ? row.implied_value_usd / totalPool * 100 : 0;
+  }
+
+  function renderShell() {
+    board.innerHTML = `
+      <header class="masthead">
+        <div class="brand">
+          <span class="radar-mark" aria-hidden="true"></span>
+          <div>
+            <h1>Token <em>Radar</em></h1>
+            <p>Protocols record no token in this snapshot. Select a protocol to inspect its valuation and verification steps.</p>
+          </div>
+        </div>
+        <div class="snapshot">
+          <span>Sealed snapshot</span>
+          <strong>${escapeHtml(data.as_of)}</strong>
+        </div>
+      </header>
+      <section class="stats" id="stats"></section>
+      <section class="panel concentration">
+        <div class="section-top">
+          <div>
+            <span class="eyebrow">01 / CONCENTRATION</span>
+            <h2>Where scenario value gathers</h2>
+          </div>
+          <span class="micro">TOP 5 · SELECT TO INSPECT</span>
+        </div>
+        <div class="leaders" id="leaders"></div>
+      </section>
+      <section class="panel model">
+        <div class="model-head">
+          <span class="eyebrow">02 / MODEL NOTES</span>
+          <strong>FDV = TVL × B × S × G × A × H <i>→</i> Pool = FDV × 1% × 50%</strong>
+        </div>
+        <div class="chips">
+          <span><b>B</b> Category base</span>
+          <span><b>S</b> Size fit</span>
+          <span><b>G</b> Neutral 1×</span>
+          <span><b>A</b> Neutral 1×</span>
+          <span><b>H</b> Chain breadth</span>
+        </div>
+        <p>Category bases shrink toward the global cap-to-TVL. G and A are neutral 1×. The pool is FDV × 1% × 50%; it is not a forecast or eligibility claim.</p>
+      </section>
+      <section class="board-section" id="board-section">
+        <div class="board-heading">
+          <div>
+            <span class="eyebrow">03 / RADAR BOARD</span>
+            <h2>Protocol scan</h2>
+          </div>
+          <div class="cohorts" id="cohorts"></div>
+        </div>
+        <div class="toolbar">
+          <input id="q" type="search" placeholder="Search protocol or chain" aria-label="Search protocol or chain">
+          <select id="cat" aria-label="Category">
+            <option value="">All categories</option>
+            ${categories.map((item) => `<option>${escapeHtml(item)}</option>`).join("")}
+          </select>
+          <select id="chain" aria-label="Chain">
+            <option value="">All chains</option>
+            ${chains.map((item) => `<option>${escapeHtml(item)}</option>`).join("")}
+          </select>
+          <select id="tvl" aria-label="Minimum TVL">
+            <option value="0">Any TVL</option>
+            <option value="5000000">$5M+</option>
+            <option value="50000000">$50M+</option>
+            <option value="100000000">$100M+</option>
+            <option value="1000000000">$1B+</option>
+          </select>
+          <span class="count" id="count"></span>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th data-sort="rank">#</th>
+                <th data-sort="name">PROTOCOL</th>
+                <th data-sort="category">CATEGORY</th>
+                <th>CHAINS</th>
+                <th data-sort="tvl_usd">TVL</th>
+                <th data-sort="change_7d">7D</th>
+                <th data-sort="implied_fdv_usd">FDV PROXY</th>
+                <th data-sort="implied_value_usd">SCENARIO POOL</th>
+                <th data-sort="peer_support">PEERS</th>
+              </tr>
+            </thead>
+            <tbody id="tbody"></tbody>
+          </table>
+        </div>
+      </section>
+      <section id="detail" class="detail-slot" aria-live="polite"></section>
+      <footer>Snapshot analysis only. Protocols record no token in the snapshot; this does not establish future launches, access, eligibility, or outcomes.</footer>`;
+  }
+
+  function renderStats() {
+    const peers = Number(data.model.fit.usable_peers);
+    const share = totalPool ? topFivePool / totalPool * 100 : 0;
+    document.getElementById("stats").innerHTML = [
+      ["RANKED PROTOCOLS", rows.length.toLocaleString(), "Across the board"],
+      ["COHORTS", `${watchlist} <i>/</i> ${early}`, "Watchlist · Early candidates"],
+      ["USABLE PEERS", peers.toLocaleString(), "Fitted cap comparables"],
+      ["SCENARIO POOL", money(totalPool), "Sum across ranked rows"],
+      ["TOP FIVE SHARE", share.toFixed(1) + "%", "Of total scenario pool"]
+    ].map(([label, value, note]) => `<article class="stat"><span>${label}</span><strong>${value}</strong><small>${note}</small></article>`).join("");
+
+    document.getElementById("leaders").innerHTML = topFive.map((row) => {
+      const width = topFive[0].implied_value_usd ? row.implied_value_usd / topFive[0].implied_value_usd * 100 : 0;
+      return `<button class="leader" data-select="${escapeHtml(row.slug)}"><span class="leader-line"><b>${escapeHtml(row.name)}</b><strong>${money(row.implied_value_usd)}</strong></span><span class="leader-track"><i style="width:${width}%"></i></span></button>`;
+    }).join("");
+  }
+
+  function filteredRows() {
+    const query = state.query.trim().toLowerCase();
+    return rows.filter((row) => {
+      const cohortMatch = state.cohort === "all" || (state.cohort === "watchlist" ? row.early_label === null : row.early_label !== null);
+      return cohortMatch && (!state.category || row.category === state.category) && (!state.chain || row.chains.includes(state.chain)) && row.tvl_usd >= state.tvl && (!query || `${row.name} ${row.slug} ${row.category} ${row.chains.join(" ")}`.toLowerCase().includes(query));
+    }).sort((a, b) => {
+      const left = a[state.sort];
+      const right = b[state.sort];
+      const comparison = typeof left === "string" ? left.localeCompare(right) : (left == null ? -Infinity : left) - (right == null ? -Infinity : right);
+      return comparison * state.direction;
     });
-    root.querySelector('.tablebox').scrollTop = 0;
-    const query = document.getElementById("q").value.toLowerCase(), category = document.getElementById("cat").value, chain = document.getElementById("chain").value, minimum = Number(document.getElementById("tvl").value);
-    const shown = rows.filter(row => (!query || `${row.name} ${row.slug} ${row.chains.join(" ")}`.toLowerCase().includes(query)) && (!category || (row.category||"Uncategorized")===category) && (!chain || row.chains.includes(chain)) && row.tvl_usd >= minimum && (cohort === "all" || (cohort === "early" ? row.early_candidate : !row.early_candidate)));
-    shown.sort((a,b)=>{let x=a[sortKey],y=b[sortKey]; if(Array.isArray(x))x=x.join(",");if(Array.isArray(y))y=y.join(",");let c=x==null?(y==null?0:-1):y==null?1:typeof x==="number"?x-y:String(x).localeCompare(String(y));return c*direction;});
-    document.getElementById("count").textContent=`${shown.length} shown`;
-    document.getElementById("body").innerHTML=shown.map(row=>`<tr data-slug="${esc(row.slug)}" class="${selected && selected.slug===row.slug?"selected":""}">
-        <td><span class="rank">${row.rank}</span></td>
-        <td>
-      <div class="namecell"><strong>${esc(row.name)}</strong>${badge(row)}</div></td>
-        <td>${esc(row.category)}</td>
-        <td>
-      <div class="chainchips">${row.chains.slice(0,3).map(c=>`<span>${esc(c)}</span>`).join("")}${row.chains.length>3?`<span class="more">+${row.chains.length-3}</span>`:""}</div></td>
-        <td class="num" title="${full(row.tvl_usd)}">${compact(row.tvl_usd)}</td>
-        <td class="num ${row.change_7d==null?"":row.change_7d>=0?"positive":"negative"}">${row.change_7d==null?"—":pct(row.change_7d)}</td>
-        <td class="num" title="${full(row.implied_fdv_usd)}">${compact(row.implied_fdv_usd)}</td>
-        <td class="num pool" title="${full(row.implied_value_usd)}"><strong>${compact(row.implied_value_usd)}</strong><span><i style="width:${row.implied_value_usd/top[0].implied_value_usd*100}%"></i></span></td>
-        <td class="num">${row.peer_support}</td></tr>`).join("");
-    document.querySelectorAll("#body tr").forEach(tr=>tr.onclick=()=>select(rows.find(r=>r.slug===tr.dataset.slug),true));
   }
-  function select(row,scroll) { selected=row;
-    root.querySelectorAll('#body tr').forEach(element => element.classList.toggle('selected', element.dataset.slug === row.slug));
-    detail(); if(scroll)document.getElementById("detail").scrollIntoView({behavior:"smooth",block:"start"}); }
-  function detail() {
-    const row=selected, f=row.factors, share=row.implied_value_usd/total*100;
-    const metrics=[["TVL",`${compact(row.tvl_usd)} <small>${full(row.tvl_usd)}</small>`],["7D CHANGE",row.change_7d==null?"—":pct(row.change_7d)],["AGE",row.age_days==null?"Unknown":`${row.age_days} days`],["PEER SUPPORT",String(row.peer_support)],["LAUNCH FDV PROXY",`${compact(row.implied_fdv_usd)} <small>${full(row.implied_fdv_usd)}</small>`],["SCENARIO POOL",`${compact(row.implied_value_usd)} <small>${full(row.implied_value_usd)}</small>`],["POOL SHARE",`${share.toFixed(3)}%`]];
-    const factors=[["B","Category base",f.B],["S","Size fit",f.S],["H","Chain breadth",f.H]];
-    document.getElementById("detail").innerHTML=`<div class="detail-head"><div><span class="kicker"><b class="rank-tag">#${row.rank}</b> PROTOCOL DETAIL</span><h2>${esc(row.name)}</h2><p>${esc(row.category)} ${badge(row)} ${esc(row.early_label || "")}</p>
-      <div class="all-chains">${row.chains.map(c=>`<span>${esc(c)}</span>`).join("")}</div></div><button class="back">↑ Back to board</button>
-      <div class="detail-value"><span>SCENARIO POOL</span><strong>${compact(row.implied_value_usd)}</strong><small>${share.toFixed(3)}% OF TOTAL POOL</small></div></div>
-      <div class="metrics">${metrics.map(([label,value])=>`<div class="metric"><span>${label}</span><strong>${value}</strong></div>`).join("")}</div>
-      <div class="factors">
-      <div class="factor-title"><span class="kicker">FACTOR BREAKDOWN</span><span>Fitted multipliers</span></div>
-      <div class="factor-grid">${factors.map(([key,label,value])=>`<div class="factor"><span><b>${key}</b>${label}<strong>${Number(value).toFixed(4)}×</strong></span><i><em style="width:${Math.min(100,Math.max(3,value/(Math.max(f.B,f.S,f.H)||1)*100))}%"></em></i></div>`).join("")}<div class="neutral"><b>G</b> Neutral <strong>${Number(f.G).toFixed(0)}×</strong><b>A</b> Neutral <strong>${Number(f.A).toFixed(0)}×</strong></div></div><p class="assumption">SCENARIO ASSUMPTIONS <b>${row.scenario.allocation_pct}% allocation × ${row.scenario.launch_weight * 100}% launch weight</b> · ${row.scenario.multiplier}× of proxy FDV</p></div>
-      <div class="steps-head"><span class="kicker">FARM PLAN</span><h3>Verify before acting</h3><p>These steps describe checks; they do not confirm access or eligibility.</p></div><ol class="steps">${row.farm_steps.map((step,i)=>`<li><b>${String(i+1).padStart(2,"0")}</b><span>${esc(step)}</span></li>`).join("")}</ol>`;
+
+  function renderControls() {
+    const counts = { all: rows.length, watchlist, early };
+    document.getElementById("cohorts").innerHTML = ["all", "watchlist", "early"].map((name) => `<button data-cohort="${name}" class="${state.cohort === name ? "active" : ""}">${name === "all" ? "All" : name === "watchlist" ? "Watchlist" : "Early"}<small>${counts[name]}</small></button>`).join("");
+    document.querySelectorAll("th[data-sort]").forEach((header) => {
+      const active = state.sort === header.dataset.sort;
+      header.dataset.indicator = active ? (state.direction > 0 ? "↑" : "↓") : "";
+    });
   }
-  root.querySelectorAll('th').forEach(heading => {
-    heading.onclick = () => {
-      direction = sortKey === heading.dataset.sort ? -direction : -1;
-      sortKey = heading.dataset.sort;
-      draw();
-    };
+
+  function renderTable() {
+    const visible = filteredRows();
+    document.getElementById("count").textContent = `${visible.length} shown`;
+    document.getElementById("tbody").innerHTML = visible.map((row) => {
+      const chainLabels = row.chains.slice(0, 3).map((chain) =>
+        `<span class="chain-chip">${escapeHtml(chain)}</span>`
+      ).join("");
+      const extra = row.chains.length > 3 ? `<span class="chain-chip more">+${row.chains.length - 3}</span>` : "";
+      const change = row.change_7d == null ? "—" : `${row.change_7d > 0 ? "+" : ""}${Number(row.change_7d).toFixed(1)}%`;
+      const changeClass = row.change_7d == null ? "muted" : row.change_7d >= 0 ? "positive" : "negative";
+      const barWidth = topFive[0].implied_value_usd ? row.implied_value_usd / topFive[0].implied_value_usd * 100 : 0;
+      return `<tr data-row="${escapeHtml(row.slug)}" class="${state.selected === row.slug ? "selected" : ""}">
+        <td class="rank">${row.rank}</td>
+        <td class="protocol"><strong>${escapeHtml(row.name)}</strong><span class="badge ${row.early_label === null ? "watch" : "early"}">${badge(row)}</span></td>
+        <td>${escapeHtml(row.category)}</td>
+        <td class="chain-list">${chainLabels}${extra}</td>
+        <td class="numeric" title="${fullMoney(row.tvl_usd)}">${money(row.tvl_usd)}</td>
+        <td class="numeric ${changeClass}">${change}</td>
+        <td class="numeric">${money(row.implied_fdv_usd)}</td>
+        <td class="numeric pool-cell"><strong>${money(row.implied_value_usd)}</strong><span class="pool-track"><i style="width:${Math.max(0, Math.min(100, barWidth))}%"></i></span></td>
+        <td class="numeric">${Number(row.peer_support)}</td>
+      </tr>`;
+    }).join("");
+    renderControls();
+  }
+
+  function factorBar(row, key, label) {
+    const value = factor(row, key);
+    const width = Math.max(2, Math.min(100, value / Math.max(1, factor(row, "B"), factor(row, "S"), factor(row, "H")) * 100));
+    return `<div class="factor-card">
+      <div><span><b>${key}</b> ${label}</span><strong>${value.toFixed(4)}×</strong></div>
+      <span class="factor-track"><i style="width:${width}%"></i></span>
+    </div>`;
+  }
+
+  function renderDetail(row) {
+    const detail = document.getElementById("detail");
+    if (!row) return;
+    const tvl = money(row.tvl_usd);
+    const change = row.change_7d == null ? "—" : `${row.change_7d > 0 ? "+" : ""}${Number(row.change_7d).toFixed(1)}%`;
+    const age = row.age_days == null ? "Not available" : `${row.age_days} days`;
+    const launchWeight = Number(row.scenario.launch_weight);
+    const farm = row.farm_steps.map((step, index) =>
+      `<li><span>${String(index + 1).padStart(2, "0")}</span><p>${escapeHtml(step)}</p></li>`
+    ).join("");
+    const metrics = [
+      ["TVL", tvl, fullMoney(row.tvl_usd)],
+      ["7D CHANGE", change, "Snapshot movement"],
+      ["AGE", age, "Since observed"],
+      ["PEER SUPPORT", String(row.peer_support), "Usable peers"],
+      ["LAUNCH FDV PROXY", money(row.implied_fdv_usd), fullMoney(row.implied_fdv_usd)],
+      ["SCENARIO POOL", money(row.implied_value_usd), fullMoney(row.implied_value_usd)],
+      ["POOL SHARE", poolShare(row).toFixed(3) + "%", "Of ranked pool"]
+    ].map(([label, value, note]) => `
+      <div class="metric">
+        <span>${label}</span>
+        <strong>${value}</strong>
+        <small>${note}</small>
+      </div>`).join("");
+    const detailChains = row.chains.map((chain) =>
+      `<span class="chain-chip">${escapeHtml(chain)}</span>`
+    ).join("");
+    detail.innerHTML = `<article class="detail-card">
+      <div class="detail-head">
+        <div>
+          <span class="eyebrow">#${row.rank} / PROTOCOL DETAIL</span>
+          <h2>${escapeHtml(row.name)}</h2>
+          <p class="detail-category">${escapeHtml(row.category)} <span class="badge ${row.early_label === null ? "watch" : "early"}">${badge(row)}</span></p>
+        </div>
+        <div class="pool-callout">
+          <span>SCENARIO POOL</span>
+          <strong>${money(row.implied_value_usd)}</strong>
+          <small>${poolShare(row).toFixed(3)}% of total pool</small>
+        </div>
+      </div>
+      <div class="detail-chains">${detailChains}</div>
+      <div class="detail-metrics">${metrics}</div>
+      <div class="factor-heading">
+        <span class="eyebrow">FACTOR BREAKDOWN</span>
+        <span>Fitted multipliers</span>
+      </div>
+      <div class="factor-grid">
+        ${factorBar(row, "B", "Category base")}
+        ${factorBar(row, "S", "Size fit")}
+        ${factorBar(row, "H", "Chain breadth")}
+        <div class="neutral-factors">
+          <span><b>G</b> Neutral <strong>${factor(row, "G").toFixed(0)}×</strong></span>
+          <span><b>A</b> Neutral <strong>${factor(row, "A").toFixed(0)}×</strong></span>
+        </div>
+      </div>
+      <p class="assumptions">SCENARIO ASSUMPTIONS <b>${row.scenario.allocation_pct}% allocation × ${launchWeight <= 1 ? launchWeight * 100 : launchWeight}% launch weight</b> · ${Number(row.scenario.multiplier).toFixed(3)}× of proxy FDV</p>
+      <div class="farm-heading">
+        <span class="eyebrow">VERIFY BEFORE ACTING</span>
+        <h3>Verification steps</h3>
+        <p>These steps describe checks; they do not confirm access or eligibility.</p>
+      </div>
+      <ol class="farm-list">${farm}</ol>
+    </article>`;
+  }
+
+  function selectRow(slug, scroll) {
+    const row = rows.find((item) => item.slug === slug);
+    if (!row) return;
+    state.selected = row.slug;
+    renderTable();
+    renderDetail(row);
+    if (scroll) document.getElementById("detail").scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+
+  function render() {
+    renderTable();
+    const current = rows.find((row) => row.slug === state.selected) || [...rows].sort((a, b) => a.rank - b.rank)[0];
+    state.selected = current.slug;
+    renderDetail(current);
+  }
+
+  renderShell();
+  renderStats();
+  state.selected = [...rows].sort((a, b) => a.rank - b.rank)[0].slug;
+  render();
+  board.setAttribute("aria-busy", "false");
+
+  board.addEventListener("input", (event) => {
+    if (event.target.id === "q") {
+      state.query = event.target.value;
+      renderTable();
+    }
   });
-  ["q","cat","chain","tvl"].forEach(id=>document.getElementById(id).addEventListener(id==="q"?"input":"change",draw));
-  document.querySelectorAll("[data-cohort]").forEach(button=>button.onclick=()=>{cohort=button.dataset.cohort;document.querySelectorAll("[data-cohort]").forEach(b=>b.classList.toggle("active",b===button));draw();});
-  document.querySelectorAll("[data-pick]").forEach(button=>button.onclick=()=>select(rows.find(row=>row.slug===button.dataset.pick),true));
-  root.addEventListener('click', event => {
-    if (event.target.matches('.back')) root.querySelector('.board').scrollIntoView({behavior:'smooth'});
+  board.addEventListener("change", (event) => {
+    if (event.target.id === "cat") state.category = event.target.value;
+    if (event.target.id === "chain") state.chain = event.target.value;
+    if (event.target.id === "tvl") state.tvl = Number(event.target.value);
+    renderTable();
   });
-  draw();
-  detail();
-  root.setAttribute('aria-busy', 'false');
-})();
+  board.addEventListener("click", (event) => {
+    const cohort = event.target.closest("[data-cohort]");
+    const leader = event.target.closest("[data-select]");
+    const tableRow = event.target.closest("tr[data-row]");
+    const header = event.target.closest("th[data-sort]");
+    if (cohort) {
+      state.cohort = cohort.dataset.cohort;
+      renderTable();
+    } else if (leader) {
+      selectRow(leader.dataset.select, true);
+    } else if (tableRow) {
+      selectRow(tableRow.dataset.row, true);
+    } else if (header) {
+      const key = header.dataset.sort;
+      state.direction = state.sort === key ? -state.direction : (key === "name" || key === "category" ? 1 : -1);
+      state.sort = key;
+      renderTable();
+    }
+  });
+}());
